@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowRight, Calculator, Compass, ShieldCheck, Ship } from 'lucide-react';
 import { PublicVehicle } from '../api/client';
-import { WatercolorScrollHero } from '../components/WatercolorScrollHero';
+import { Kingston3DWatercolorHero } from '../components/Kingston3DWatercolorHero';
 import { VehicleCard } from '../components/VehicleCard';
 
 interface Props {
@@ -23,7 +23,7 @@ export const HomePage: React.FC<Props> = ({
 }) => {
   return (
     <div>
-      <WatercolorScrollHero
+      <Kingston3DWatercolorHero
         onExploreShowroom={onExploreShowroom}
         onOpenLiveMap={onOpenLiveMap}
       />

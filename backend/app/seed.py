@@ -799,4 +799,133 @@ def seed_database(db: Session) -> None:
                 ]
             )
 
+    # 8. Starter Hermes Memories, Skills, Cron Automations & MCP Connectors
+    from app.models import HermesCronJob, HermesMcpServer, HermesMemory, HermesSkill
+
+    ceo_u = db.query(User).filter(User.role == "owner").first()
+    if db.query(HermesMemory).count() == 0:
+        db.add_all(
+            [
+                HermesMemory(
+                    user_id=ceo_u.id if ceo_u else None,
+                    scope="dealership",
+                    category="showroom",
+                    title="Kingston 10 Lot Locations & Hours",
+                    content="Karmanjahni Company Limited operates at 1 Perth Avenue, Kingston 10 and 8 Woodglen Avenue, Kingston 10 (off Maxfield, opposite Transport Authority). Open Mon–Fri 9am–5pm. WhatsApp/Call: (876) 356-6266 / (876) 677-3116.",
+                ),
+                HermesMemory(
+                    user_id=ceo_u.id if ceo_u else None,
+                    scope="dealership",
+                    category="financing",
+                    title="Jamaica Local Bank Financing Partners",
+                    content="Customers commonly finance via NCB, Scotiabank Jamaica, JN Bank, and Sagicor Bank (typical 10%–20% down payment, 9.5%–11.5% APR, up to 84 months for 2021+ vehicles).",
+                ),
+                HermesMemory(
+                    user_id=ceo_u.id if ceo_u else None,
+                    scope="dealership",
+                    category="customs",
+                    title="Port Bustamante Clearance Checklist",
+                    content="Before releasing a vehicle to Perth Ave: verify Bill of Lading, Certificate of Title / Export Cert, JCA ASYCUDA entry, CET/SCT/GCT receipt, and Transport Authority fitness inspection.",
+                ),
+            ]
+        )
+
+    if db.query(HermesSkill).count() == 0:
+        db.add_all(
+            [
+                HermesSkill(
+                    slug="jamaica-customs-clearance",
+                    name="Jamaica Customs & Duty Clearance Playbook",
+                    category="customs",
+                    description="Step-by-step Port Bustamante clearance & duty bracket verification for Japan, Thailand, US & Canada imports.",
+                    instructions="1. Verify vehicle category, fuel type (petrol/diesel/hybrid/electric), engine CC or unladen weight kg.\n2. Confirm active FX rate and continuous duty bracket (no 1,850 kg gap).\n3. Check for open port/canal interruptions and verify ETA before quoting delivery date to buyer.",
+                    created_by_id=ceo_u.id if ceo_u else None,
+                ),
+                HermesSkill(
+                    slug="whatsapp-sales-closer",
+                    name="WhatsApp Sales & Test-Drive Closer",
+                    category="sales",
+                    description="Crafts warm Jamaican dealership WhatsApp replies with verified JMD retail quote, monthly loan EMI, and Perth Ave test-drive booking.",
+                    instructions="Always quote verified customer-safe JMD retail + 60-month monthly financing estimate, highlight standout features (sunroof, keyless entry, alloy rims, color), and invite the buyer to 1 Perth Ave or 8 Woodglen Ave. NEVER include FOB cost or dealer margin.",
+                    created_by_id=ceo_u.id if ceo_u else None,
+                ),
+                HermesSkill(
+                    slug="storm-delay-response",
+                    name="Storm & Canal Interruption Response Protocol",
+                    category="logistics",
+                    description="Audits delayed vessels, logs interruption impact on ETA, and prepares proactive buyer updates.",
+                    instructions="1. Run list_active_interruptions and get_live_map_summary.\n2. Identify every buyer affected by canal/storm delays.\n3. Draft calm, transparent ETA updates with current vessel waypoint and revised arrival date.",
+                    created_by_id=ceo_u.id if ceo_u else None,
+                ),
+                HermesSkill(
+                    slug="instagram-listing-writer",
+                    name="Instagram & TikTok (@karmanjahni_ja) Listing Generator",
+                    category="marketing",
+                    description="Writes high-converting @karmanjahni_ja captions highlighting color, rims, sunroof, mileage, and JMD financing.",
+                    instructions="Highlight Karmanjahni's slogan 'We make owning a car possible — WE BUY · WE SELL · WE TRADE', feature standout trim/color/mileage, include JMD price & monthly estimate, and end with WhatsApp (876) 356-6266 & Kingston 10 address.",
+                    created_by_id=ceo_u.id if ceo_u else None,
+                ),
+                HermesSkill(
+                    slug="trade-in-appraiser",
+                    name="Kingston Trade-In Intake & Follow-up",
+                    category="sales",
+                    description="Structures trade-in appraisal questions (year, mileage, fitness/valuation, accident history) and matches available Karmanjahni upgrades.",
+                    instructions="Collect vehicle make/model/year, mileage, transmission, condition, and current valuation report; suggest 2–3 matching Karmanjahni units on lot or incoming.",
+                    created_by_id=ceo_u.id if ceo_u else None,
+                ),
+            ]
+        )
+
+    if db.query(HermesCronJob).count() == 0:
+        db.add_all(
+            [
+                HermesCronJob(
+                    name="Storm & Maritime Interruption Watchdog",
+                    schedule_expr="0 */4 * * *",
+                    task_prompt="List active interruptions and summarize delayed vessels heading to Port of Kingston.",
+                    is_enabled=True,
+                    last_status="ready",
+                    created_by_id=ceo_u.id if ceo_u else None,
+                ),
+                HermesCronJob(
+                    name="Morning Customer Lead & Test-Drive Digest",
+                    schedule_expr="0 8 * * 1-5",
+                    task_prompt="List all customer inquiries and prepare morning follow-up actions for Kingston sales staff.",
+                    is_enabled=True,
+                    last_status="ready",
+                    created_by_id=ceo_u.id if ceo_u else None,
+                ),
+                HermesCronJob(
+                    name="Daily Jamaica FX Rate Watch",
+                    schedule_expr="30 8 * * 1-5",
+                    task_prompt="Check active inventory quotes and alert CEO if FX rates need refreshing.",
+                    is_enabled=True,
+                    last_status="ready",
+                    created_by_id=ceo_u.id if ceo_u else None,
+                ),
+            ]
+        )
+
+    if db.query(HermesMcpServer).count() == 0:
+        db.add_all(
+            [
+                HermesMcpServer(
+                    name="Jamaica Customs & FX Bridge (MCP)",
+                    transport="streamable-http",
+                    endpoint_url="internal://karmanjahni-fx-customs-mcp",
+                    description="Built-in live FX & Jamaica Customs landed-cost MCP tool bridge.",
+                    is_enabled=True,
+                    status="connected",
+                ),
+                HermesMcpServer(
+                    name="AIS Maritime & Kingston GPS Telemetry (MCP)",
+                    transport="streamable-http",
+                    endpoint_url="internal://karmanjahni-ais-gps-mcp",
+                    description="Real-time vessel corridor interpolation, interruption alerts, and Kingston geofence telemetry.",
+                    is_enabled=True,
+                    status="connected",
+                ),
+            ]
+        )
+
     db.commit()

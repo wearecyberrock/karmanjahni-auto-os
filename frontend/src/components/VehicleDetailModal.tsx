@@ -9,6 +9,7 @@ interface Props {
 }
 
 export const VehicleDetailModal: React.FC<Props> = ({ vehicle, onClose }) => {
+  const [photoIdx, setPhotoIdx] = useState(0);
   const [downPct, setDownPct] = useState(20);
   const [apr, setApr] = useState(10.5);
   const [months, setMonths] = useState(60);
@@ -22,6 +23,7 @@ export const VehicleDetailModal: React.FC<Props> = ({ vehicle, onClose }) => {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    setPhotoIdx(0);
     if (!vehicle || !vehicle.estimated_retail_jmd) return;
     const downJmd = Math.round((vehicle.estimated_retail_jmd * downPct) / 100);
     apiFetch('/api/public/loan-calculator', {
@@ -38,6 +40,7 @@ export const VehicleDetailModal: React.FC<Props> = ({ vehicle, onClose }) => {
   }, [vehicle, downPct, apr, months]);
 
   if (!vehicle) return null;
+  const photos = vehicle.photo_urls || [];
 
   const submitInquiry = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,12 +90,52 @@ export const VehicleDetailModal: React.FC<Props> = ({ vehicle, onClose }) => {
         </div>
 
         <div className="grid-2" style={{ marginBottom: 18 }}>
-          <div style={{ borderRadius: 14, overflow: 'hidden', border: '1px solid var(--border)', aspectRatio: '16/10' }}>
-            <WatercolorVehicleArt
-              styleKey={vehicle.illustration_style}
-              photoUrls={vehicle.photo_urls}
-              alt={vehicle.title}
-            />
+          <div>
+            <div style={{ position: 'relative', borderRadius: 14, overflow: 'hidden', border: '1px solid var(--border)', aspectRatio: '16/10' }}>
+              {photos.length > 0 ? (
+                <img src={photos[photoIdx % photos.length]} alt={vehicle.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              ) : (
+                <WatercolorVehicleArt styleKey={vehicle.illustration_style} alt={vehicle.title} />
+              )}
+              {photos.length > 1 && (
+                <div style={{ position: 'absolute', bottom: 8, right: 8, display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => setPhotoIdx((p) => (p - 1 + photos.length) % photos.length)}
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => setPhotoIdx((p) => (p + 1) % photos.length)}
+                  >
+                    ›
+                  </button>
+                </div>
+              )}
+            </div>
+            {photos.length > 1 && (
+              <div style={{ display: 'flex', gap: 6, marginTop: 8, overflowX: 'auto' }}>
+                {photos.map((src, i) => (
+                  <img
+                    key={i}
+                    src={src}
+                    alt=""
+                    onClick={() => setPhotoIdx(i)}
+                    style={{
+                      width: 64,
+                      height: 44,
+                      objectFit: 'cover',
+                      borderRadius: 6,
+                      cursor: 'pointer',
+                      border: i === photoIdx ? '2px solid var(--gold)' : '1px solid var(--border)',
+                    }}
+                  />
+                ))}
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

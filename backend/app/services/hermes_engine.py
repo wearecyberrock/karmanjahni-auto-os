@@ -105,6 +105,48 @@ CORE_TOOLS = [
         "ceo_only": False,
         "parameters": {"name": "string", "description": "string", "plugin_type": "metric_formula|alert_rule|template_query|prompt_skill", "formula": "string"},
     },
+    {
+        "name": "memory_search",
+        "description": "Recall persistent Karmanjahni dealership memories, SOPs, bank rates & port procedures.",
+        "ceo_only": False,
+        "parameters": {"query": "string"},
+    },
+    {
+        "name": "memory_save",
+        "description": "Save a new persistent fact or dealership SOP into Hermes cross-session memory.",
+        "ceo_only": False,
+        "parameters": {"title": "string", "content": "string", "category": "string"},
+    },
+    {
+        "name": "skills_list",
+        "description": "List all available Hermes Skills (Customs, WhatsApp Closer, Storm Response, Instagram Writer, Trade-In).",
+        "ceo_only": False,
+        "parameters": {},
+    },
+    {
+        "name": "skill_run",
+        "description": "Execute a Hermes Skill against live Karmanjahni inventory or shipment context.",
+        "ceo_only": False,
+        "parameters": {"slug": "string", "stock_code": "string"},
+    },
+    {
+        "name": "cron_list_and_run",
+        "description": "Inspect or trigger scheduled autonomous Hermes watchdogs & daily digests.",
+        "ceo_only": False,
+        "parameters": {},
+    },
+    {
+        "name": "delegate_fleet_audit",
+        "description": "Delegate a multi-step sub-agent audit across delayed vessels, interruptions & pending buyer leads.",
+        "ceo_only": False,
+        "parameters": {},
+    },
+    {
+        "name": "hermes_model_setup_guide",
+        "description": "Run Hermes OAuth / Local Auto-Setup wizard for Antigravity, OpenAI Codex, Claude Code, T3 Code, Nous & Ollama (no raw API keys needed).",
+        "ceo_only": False,
+        "parameters": {"provider": "string"},
+    },
     # --- CEO ONLY TOOLS ---
     {
         "name": "get_ceo_financial_summary",
@@ -374,6 +416,138 @@ def execute_hermes_tool(db: Session, user: User, tool_name: str, args: dict | No
             },
         }
 
+    if tool_name == "memory_search":
+        from app.models import HermesMemory
+        q_txt = str(params.get("query") or "").strip().lower()
+        q = db.query(HermesMemory)
+        if not ceo:
+            q = q.filter(HermesMemory.scope != "ceo_only")
+        rows = q.order_by(HermesMemory.updated_at.desc()).all()
+        if q_txt:
+            rows = [m for m in rows if q_txt in m.title.lower() or q_txt in m.content.lower() or q_txt in m.category.lower()] or rows[:5]
+        record_audit(db, user, "hermes_tool:memory_search", q_txt or "all")
+        return {
+            "ok": True,
+            "data": {
+                "count": len(rows),
+                "memories": [{"id": m.id, "category": m.category, "title": m.title, "content": m.content} for m in rows[:8]],
+            },
+        }
+
+    if tool_name == "memory_save":
+        from app.models import HermesMemory
+        title = str(params.get("title") or "Dealership Note")[:140]
+        content = str(params.get("content") or "").strip()
+        if not content:
+            return {"ok": False, "error": "Memory content is required."}
+        mem = HermesMemory(
+            user_id=user.id,
+            scope="dealership",
+            category=str(params.get("category") or "operations"),
+            title=title,
+            content=content,
+        )
+        db.add(mem)
+        db.commit()
+        record_audit(db, user, "hermes_tool:memory_save", title)
+        return {"ok": True, "data": {"id": mem.id, "title": mem.title, "saved": True}}
+
+    if tool_name == "skills_list":
+        from app.models import HermesSkill
+        skills = db.query(HermesSkill).filter(HermesSkill.is_enabled.is_(True)).all()
+        return {
+            "ok": True,
+            "data": {
+                "count": len(skills),
+                "skills": [{"slug": s.slug, "name": s.name, "category": s.category, "description": s.description} for s in skills],
+            },
+        }
+
+    if tool_name == "skill_run":
+        from app.models import HermesSkill
+        slug = str(params.get("slug") or "").strip().lower()
+        skill = db.query(HermesSkill).filter(HermesSkill.slug == slug).first()
+        if not skill:
+            skill = db.query(HermesSkill).first()
+        if not skill:
+            return {"ok": False, "error": "No skills configured."}
+        code = str(params.get("stock_code") or "").strip().upper()
+        vehicle = db.query(Vehicle).filter(Vehicle.stock_code == code, Vehicle.is_deleted.is_(False)).first() if code else db.query(Vehicle).filter(Vehicle.is_deleted.is_(False)).first()
+        quote_line = ""
+        if vehicle:
+            b = calculate_vehicle_pricing(db, vehicle)
+            loan = calculate_loan_payment(b.estimated_retail_jmd, b.estimated_retail_jmd * Decimal("0.20"), Decimal("10.5"), 60)
+            quote_line = f"{vehicle.year} {vehicle.make} {vehicle.model} ({vehicle.stock_code}) — Est. J${float(b.estimated_retail_jmd):,.0f} (from J${loan['monthly_payment_jmd']:,.0f}/mo)"
+        record_audit(db, user, "hermes_tool:skill_run", skill.slug)
+        return {
+            "ok": True,
+            "data": {
+                "skill": skill.name,
+                "slug": skill.slug,
+                "vehicle_context": quote_line,
+                "playbook": skill.instructions,
+                "generated_draft": (
+                    f"🚗 **{quote_line or 'Karmanjahni Kingston Arrival'}**\n"
+                    f"\"We make owning a car possible\" — WE BUY · WE SELL · WE TRADE\n"
+                    f"📍 1 Perth Ave & 8 Woodglen Ave, Kingston 10 | Mon–Fri 9am–5pm\n"
+                    f"📲 Call/WhatsApp (876) 356-6266 · @karmanjahni_ja"
+                ),
+            },
+        }
+
+    if tool_name == "cron_list_and_run":
+        from app.models import HermesCronJob
+        jobs = db.query(HermesCronJob).order_by(HermesCronJob.id.asc()).all()
+        return {
+            "ok": True,
+            "data": {
+                "count": len(jobs),
+                "jobs": [{"id": j.id, "name": j.name, "schedule": j.schedule_expr, "enabled": j.is_enabled, "last_status": j.last_status} for j in jobs],
+            },
+        }
+
+    if tool_name == "delegate_fleet_audit":
+        intrs = db.query(ShipmentInterruption).filter(ShipmentInterruption.is_resolved.is_(False)).all()
+        inqs = db.query(CustomerInquiry).filter(CustomerInquiry.status == "new").all()
+        gps_alerts = db.query(LocalGpsTracker).filter(LocalGpsTracker.geofence_status == "geofence_alert").all()
+        record_audit(db, user, "hermes_tool:delegate_fleet_audit", "fleet")
+        return {
+            "ok": True,
+            "data": {
+                "subagent": "karmanjahni-ops-auditor",
+                "active_interruptions": len(intrs),
+                "new_customer_inquiries": len(inqs),
+                "gps_geofence_alerts": len(gps_alerts),
+                "action_items": [
+                    f"Notify buyer / monitor {i.shipment.bill_of_lading}: {i.title} (+{i.estimated_delay_days}d at {i.location_name})"
+                    for i in intrs
+                ] + [
+                    f"Follow up new {q.inquiry_type} inquiry from {q.customer_name} ({q.phone})"
+                    for q in inqs
+                ],
+            },
+        }
+
+    if tool_name == "hermes_model_setup_guide":
+        from app.services.hermes_oauth import HERMES_MODEL_CATALOG
+        prov = str(params.get("provider") or "antigravity").lower()
+        return {
+            "ok": True,
+            "data": {
+                "provider": prov,
+                "zero_api_key_setup": True,
+                "commands": {
+                    "antigravity": "hermes login --provider antigravity  (Google OAuth — no raw Gemini API key needed)",
+                    "codex": "hermes login --provider openai-codex  (ChatGPT / Codex Device-Code OAuth — no API key needed)",
+                    "claude_sdk": "claude setup-token && hermes login --provider anthropic  (Claude Code subscription OAuth)",
+                    "t3_code": "npx t3-code --port 3773  (Zero-key local/VPS coding bridge)",
+                    "ollama": "ollama pull qwen2.5:14b && ollama serve  (100% local offline)",
+                },
+                "available_providers": list(HERMES_MODEL_CATALOG.keys()),
+                "note": "Open the Hermes Model & OAuth Setup tab to launch 1-click OAuth / Device-Code pairing or auto-detect ~/.hermes/auth.json.",
+            },
+        }
+
     # --- CEO ONLY TOOL IMPLEMENTATIONS ---
     if tool_name == "get_ceo_financial_summary":
         vehicles = db.query(Vehicle).filter(Vehicle.is_deleted.is_(False)).all()
@@ -502,6 +676,43 @@ def _detect_intent_and_tools(message: str, db: Session) -> list[tuple[str, dict]
     m_plug = re.search(r"plugin[:\s]+([a-z0-9_\-]+)", lower)
     if m_plug:
         planned.append((f"plugin:{m_plug.group(1)}", {}))
+        return planned
+
+    # Hermes Setup / Model / OAuth Wizard via chat!
+    if any(k in lower for k in ("setup hermes", "setup antigravity", "setup codex", "setup claude", "setup t3", "connect oauth", "/setup", "model setup")):
+        prov = "antigravity"
+        for p in ("codex", "claude", "t3", "ollama", "openrouter", "nous"):
+            if p in lower:
+                prov = p
+                break
+        planned.append(("hermes_model_setup_guide", {"provider": prov}))
+        return planned
+
+    # Memory save / search
+    if lower.startswith("remember ") or "save memory" in lower:
+        body = re.sub(r"^(remember|save memory)[:\s]*", "", text, flags=re.IGNORECASE).strip()
+        planned.append(("memory_save", {"title": body[:60] or "Dealership Fact", "content": body}))
+        return planned
+    if any(k in lower for k in ("memory", "remembered", "sop", "bank rate", "clearance checklist")):
+        planned.append(("memory_search", {"query": ""}))
+        return planned
+
+    # Skills & Marketing / WhatsApp generation
+    if any(k in lower for k in ("instagram", "tiktok", "social post", "caption", "whatsapp closer", "whatsapp reply")):
+        m_stock = re.search(r"\b(KJ-\d{3,4})\b", text.upper())
+        slug = "instagram-listing-writer" if any(k in lower for k in ("instagram", "tiktok", "caption", "social")) else "whatsapp-sales-closer"
+        planned.append(("skill_run", {"slug": slug, "stock_code": m_stock.group(1) if m_stock else ""}))
+        return planned
+    if "skill" in lower:
+        planned.append(("skills_list", {}))
+        return planned
+
+    # Cron / Automations / Delegate audit
+    if any(k in lower for k in ("cron", "schedule", "watchdog", "automation")):
+        planned.append(("cron_list_and_run", {}))
+        return planned
+    if any(k in lower for k in ("delegate", "full audit", "fleet audit", "daily brief", "morning brief")):
+        planned.append(("delegate_fleet_audit", {}))
         return planned
 
     # Detect CEO-restricted financial / margin / FOB / audit / FX edit requests
@@ -711,10 +922,38 @@ def _format_builtin_reply(user: User, tool_traces: list[dict], rbac_notes: list[
             lines.append(f"### Recent Security & Audit Log ({len(data)} entries)")
             for l in data[:8]:
                 lines.append(f"- `{l['outcome']}` **{l['username']}** ({l['role']}) → `{l['action']}` on `{l['resource']}`")
+        elif name == "memory_search":
+            lines.append(f"### Hermes Dealership Memory ({data['count']} facts)")
+            for m in data["memories"]:
+                lines.append(f"- **[{m['category']}] {m['title']}:** {m['content']}")
+        elif name == "memory_save":
+            lines.append(f"### Saved to Hermes Memory")
+            lines.append(f"- Stored **{data['title']}** (#{data['id']}) into persistent dealership knowledge.")
+        elif name == "skills_list":
+            lines.append(f"### Installed Hermes Skills ({data['count']})")
+            for s in data["skills"]:
+                lines.append(f"- `{s['slug']}` **{s['name']}** ({s['category']}): {s['description']}")
+        elif name == "skill_run":
+            lines.append(f"### Executed Skill: {data['skill']}")
+            lines.append(data["generated_draft"])
+        elif name == "cron_list_and_run":
+            lines.append(f"### Scheduled Hermes Automations ({data['count']})")
+            for j in data["jobs"]:
+                lines.append(f"- **{j['name']}** (`{j['schedule']}`) — `{j['last_status']}`")
+        elif name == "delegate_fleet_audit":
+            lines.append(f"### Sub-Agent Audit Report (`{data['subagent']}`)")
+            lines.append(f"- Active Interruptions: **{data['active_interruptions']}** | New Buyer Inquiries: **{data['new_customer_inquiries']}** | GPS Alerts: **{data['gps_geofence_alerts']}**")
+            for item in data["action_items"]:
+                lines.append(f"  - {item}")
+        elif name == "hermes_model_setup_guide":
+            lines.append("### Hermes Full Model & OAuth Setup (Zero Raw API Keys Needed)")
+            for k, cmd in data["commands"].items():
+                lines.append(f"- **{k}:** `{cmd}`")
+            lines.append(f"\n_{data['note']}_")
         else:
             lines.append(f"### Tool Result: `{name}`\n```json\n{json.dumps(data, indent=2)}\n```")
 
-    return "\n".join(lines).strip() or "Hermes is ready. Ask me to track a Bill of Lading, inspect active interruptions, generate a customer JMD quote, search inventory, or run an approved plugin."
+    return "\n".join(lines).strip() or "Hermes is ready. Ask me to track a Bill of Lading, inspect active interruptions, run a skill, save memory, setup Antigravity/Codex/Claude/T3 Code, or run an approved plugin."
 
 
 async def run_hermes_turn(

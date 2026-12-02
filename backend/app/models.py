@@ -323,3 +323,67 @@ class AuditLog(Base):
     outcome: Mapped[str] = mapped_column(String(32), nullable=False, default="allowed")  # allowed | denied_rbac | error
     details_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class HermesMemory(Base):
+    """Persistent Hermes cross-session memory facts & dealership knowledge."""
+
+    __tablename__ = "hermes_memories"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
+    scope: Mapped[str] = mapped_column(String(32), nullable=False, default="dealership")  # dealership | personal | ceo_only
+    category: Mapped[str] = mapped_column(String(48), nullable=False, default="operations")
+    title: Mapped[str] = mapped_column(String(140), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class HermesSkill(Base):
+    """Reusable Hermes Skills (SKILL.md-style operational playbooks runnable in Hermes)."""
+
+    __tablename__ = "hermes_skills"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    slug: Mapped[str] = mapped_column(String(80), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    category: Mapped[str] = mapped_column(String(48), nullable=False, default="dealership")
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    instructions: Mapped[str] = mapped_column(Text, nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class HermesCronJob(Base):
+    """Scheduled autonomous Hermes jobs & watchdogs."""
+
+    __tablename__ = "hermes_cron_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    schedule_expr: Mapped[str] = mapped_column(String(64), nullable=False, default="0 8 * * *")
+    task_prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[str] = mapped_column(String(32), nullable=False, default="scheduled")
+    last_output: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class HermesMcpServer(Base):
+    """External MCP server connectors (ERP, WhatsApp, Accounting, AIS Feed)."""
+
+    __tablename__ = "hermes_mcp_servers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    transport: Mapped[str] = mapped_column(String(32), nullable=False, default="streamable-http")
+    endpoint_url: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ready")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+

@@ -380,6 +380,10 @@ interface Store {
   inquiries: InquiryRecord[];
   providers: ProviderRecord[];
   plugins: PluginRecord[];
+  memories: any[];
+  skills: any[];
+  cronJobs: any[];
+  mcpServers: any[];
   auditLogs: AuditRecord[];
   nextId: number;
 }
@@ -639,7 +643,32 @@ function createInitialStore(): Store {
     { id: 2, vehicle_id: null, inquiry_type: 'trade_in', customer_name: 'Shanice Brown', phone: '876-555-0148', email: null, preferred_date: null, trade_in_details: '2017 Honda Fit GP5, 82,000 km, clean Kingston title', message: 'Looking to trade in towards an incoming 2022 Honda Fit e:HEV.', status: 'contacted', created_at: now },
   ];
 
-  return { users, fxRates, dutyTiers, vehicles, shipments, interruptions, gpsTrackers, inquiries, providers, plugins, auditLogs: [], nextId: 100 };
+  const memories = [
+    { id: 1, scope: 'dealership', category: 'showroom', title: 'Kingston 10 Lot Locations & Hours', content: 'Karmanjahni Company Limited operates at 1 Perth Avenue, Kingston 10 and 8 Woodglen Avenue, Kingston 10 (off Maxfield, opp. Transport Authority). Open Mon–Fri 9am–5pm. Call/WhatsApp (876) 356-6266 / (876) 677-3116.', updated_at: now },
+    { id: 2, scope: 'dealership', category: 'financing', title: 'Jamaica Bank Financing Partners', content: 'Customers commonly finance via NCB, Scotiabank Jamaica, JN Bank, and Sagicor Bank (typical 10%–20% down payment, 9.5%–11.5% APR, up to 84 months for 2021+ vehicles).', updated_at: now },
+    { id: 3, scope: 'dealership', category: 'customs', title: 'Port Bustamante Clearance Checklist', content: 'Verify Bill of Lading, Export Certificate, JCA ASYCUDA entry, CET/SCT/GCT receipt, and Transport Authority fitness inspection before lot release.', updated_at: now },
+  ];
+
+  const skills = [
+    { id: 1, slug: 'jamaica-customs-clearance', name: 'Jamaica Customs & Duty Clearance Playbook', category: 'customs', description: 'Step-by-step Port Bustamante clearance & duty bracket verification for Japan, Thailand, US & Canada imports.', instructions: 'Verify category, fuel type, CC/weight, active FX rate, and open interruptions before quoting.', is_enabled: true },
+    { id: 2, slug: 'whatsapp-sales-closer', name: 'WhatsApp Sales & Test-Drive Closer', category: 'sales', description: 'Crafts warm Jamaican dealership WhatsApp replies with verified JMD retail quote, monthly loan EMI, and Perth Ave booking.', instructions: 'Quote JMD retail + 60-month EMI, highlight features/color, invite to 1 Perth Ave. Never expose FOB/margins.', is_enabled: true },
+    { id: 3, slug: 'storm-delay-response', name: 'Storm & Canal Interruption Response Protocol', category: 'logistics', description: 'Audits delayed vessels, logs interruption impact on ETA, and prepares proactive buyer updates.', instructions: 'Inspect active interruptions and draft transparent ETA updates with current vessel waypoint.', is_enabled: true },
+    { id: 4, slug: 'instagram-listing-writer', name: 'Instagram & TikTok (@karmanjahni_ja) Listing Generator', category: 'marketing', description: 'Writes high-converting @karmanjahni_ja captions highlighting color, rims, sunroof, mileage, and JMD financing.', instructions: 'Include Karmanjahni slogan, features, JMD retail & monthly estimate, and Kingston 10 WhatsApp CTA.', is_enabled: true },
+    { id: 5, slug: 'trade-in-appraiser', name: 'Kingston Trade-In Intake & Follow-up', category: 'sales', description: 'Structures trade-in appraisal questions (year, mileage, fitness/valuation) and matches Karmanjahni upgrades.', instructions: 'Collect trade-in specs & valuation report, then match 2–3 Karmanjahni inventory options.', is_enabled: true },
+  ];
+
+  const cronJobs = [
+    { id: 1, name: 'Storm & Maritime Interruption Watchdog', schedule_expr: '0 */4 * * *', task_prompt: 'List active interruptions and summarize delayed vessels heading to Port of Kingston.', is_enabled: true, last_run_at: null as string | null, last_status: 'ready', last_output: null as string | null },
+    { id: 2, name: 'Morning Customer Lead & Test-Drive Digest', schedule_expr: '0 8 * * 1-5', task_prompt: 'Run a full fleet audit across interruptions and buyer leads.', is_enabled: true, last_run_at: null as string | null, last_status: 'ready', last_output: null as string | null },
+    { id: 3, name: 'Daily Jamaica FX Rate Watch', schedule_expr: '30 8 * * 1-5', task_prompt: 'Check active inventory quotes and alert CEO if FX rates need refreshing.', is_enabled: true, last_run_at: null as string | null, last_status: 'ready', last_output: null as string | null },
+  ];
+
+  const mcpServers = [
+    { id: 1, name: 'Jamaica Customs & FX Bridge (MCP)', transport: 'streamable-http', endpoint_url: 'internal://karmanjahni-fx-customs-mcp', description: 'Built-in live FX & Jamaica Customs landed-cost MCP bridge.', is_enabled: true, status: 'connected' },
+    { id: 2, name: 'AIS Maritime & Kingston GPS Telemetry (MCP)', transport: 'streamable-http', endpoint_url: 'internal://karmanjahni-ais-gps-mcp', description: 'Real-time vessel corridor interpolation, interruption alerts, and Kingston geofence telemetry.', is_enabled: true, status: 'connected' },
+  ];
+
+  return { users, fxRates, dutyTiers, vehicles, shipments, interruptions, gpsTrackers, inquiries, providers, plugins, memories, skills, cronJobs, mcpServers, auditLogs: [], nextId: 100 };
 }
 
 let STORE: Store | null = null;
@@ -1228,6 +1257,9 @@ export default {
 
       if (path === '/api/staff/vehicles' && method === 'POST') {
         const body: any = await request.json();
+        if (body.deposit_paid === false) {
+          return jsonRes({ detail: 'Deposit confirmation is required before saving an active vehicle record (SRS F-02 SR-2).' }, 400);
+        }
         const bol = String(body.bill_of_lading || '').trim().toUpperCase();
         const code = String(body.stock_code || '').trim().toUpperCase();
         if (!/^[A-Z0-9][A-Z0-9\-_]{2,48}$/.test(bol)) return jsonRes({ detail: 'Invalid Bill of Lading format.' }, 400);
@@ -1239,8 +1271,9 @@ export default {
           drive_type: '2WD', engine_cc: Number(body.engine_cc || 1500), weight_kg: body.weight_kg ? Number(body.weight_kg) : null,
           color: body.color || 'Pearl', mileage_km: body.mileage_km ? Number(body.mileage_km) : 25000,
           origin_country: body.origin_country || 'Japan', origin_port: body.origin_port || 'Yokohama, Japan',
-          lot_location: 'In Transit → Port of Kingston', description: body.description || 'Direct Karmanjahni import.',
-          features: body.features || [], photo_urls: [], illustration_style: 'suv_gold', is_featured: false,
+          lot_location: body.lot_location || 'In Transit → Port of Kingston', description: body.description || 'Direct Karmanjahni import.',
+          features: Array.isArray(body.features) ? body.features : [], photo_urls: Array.isArray(body.photo_urls) ? body.photo_urls : [],
+          illustration_style: 'suv_gold', is_featured: false,
           fob_foreign_price: Number(body.fob_foreign_price || 10000), freight_foreign_cost: Number(body.freight_foreign_cost || 1800),
           insurance_foreign_cost: Number(body.insurance_foreign_cost || 200), base_currency: String(body.base_currency || 'USD').toUpperCase(),
           dealer_margin_pct: isCeo ? Number(body.dealer_margin_pct ?? 14) : 14,
@@ -1249,16 +1282,78 @@ export default {
         store.vehicles.unshift(v);
         const wps = MARITIME_CORRIDORS[v.origin_port] || MARITIME_CORRIDORS['Yokohama, Japan'];
         const interp = interpolateRoute(wps, 15);
+        const etaStr = body.eta_date || addDaysIso(24);
         store.shipments.unshift({
           id: ++store.nextId, vehicle_id: v.id, bill_of_lading: bol, vessel_name: body.vessel_name || 'MV Caribbean Highway',
           vessel_imo: null, container_no: null, shipping_line: body.shipping_line || 'NYK RoRo', status: 'In Transit',
           origin_port: v.origin_port, origin_lat: wps[0].lat, origin_lng: wps[0].lng, destination_port: 'Port of Kingston, Jamaica',
           dest_lat: 17.9686, dest_lng: -76.8147, current_lat: interp.lat, current_lng: interp.lng, heading_deg: interp.heading_deg,
-          speed_knots: 16.5, progress_pct: 15, waypoints: wps, departure_date: addDaysIso(0), original_eta: addDaysIso(24),
-          eta_date: addDaysIso(24), delay_days: 0, delay_reason: null, ais_source: 'staff_entry', last_telemetry_at: new Date().toISOString(), is_deleted: false,
+          speed_knots: 16.5, progress_pct: 15, waypoints: wps, departure_date: body.departure_date || addDaysIso(0), original_eta: etaStr,
+          eta_date: etaStr, delay_days: 0, delay_reason: null, ais_source: 'staff_entry', last_telemetry_at: new Date().toISOString(), is_deleted: false,
         });
-        recordAudit(store, user, 'create_vehicle', code, 'allowed', { bol });
+        recordAudit(store, user, 'create_vehicle', code, 'allowed', { bol, photos: v.photo_urls.length });
         return jsonRes(serializePublicVehicle(store, v), 201);
+      }
+
+      const vehIdMatch = path.match(/^\/api\/staff\/vehicles\/(\d+)$/);
+      if (vehIdMatch) {
+        const v = store.vehicles.find((x) => x.id === Number(vehIdMatch[1]) && !x.is_deleted);
+        if (!v) return jsonRes({ detail: 'Vehicle not found.' }, 404);
+        if (method === 'PUT') {
+          const body: any = await request.json();
+          if (body.make !== undefined) v.make = String(body.make);
+          if (body.model !== undefined) v.model = String(body.model);
+          if (body.trim !== undefined) v.trim = body.trim;
+          if (body.year !== undefined) v.year = Number(body.year);
+          if (body.category !== undefined) v.category = String(body.category).toLowerCase();
+          if (body.fuel_type !== undefined) v.fuel_type = String(body.fuel_type).toLowerCase();
+          if (body.transmission !== undefined) v.transmission = String(body.transmission).toLowerCase();
+          if (body.engine_cc !== undefined) v.engine_cc = Number(body.engine_cc);
+          if (body.weight_kg !== undefined) v.weight_kg = body.weight_kg ? Number(body.weight_kg) : null;
+          if (body.color !== undefined) v.color = body.color;
+          if (body.mileage_km !== undefined) v.mileage_km = body.mileage_km != null ? Number(body.mileage_km) : null;
+          if (body.lot_location !== undefined) v.lot_location = body.lot_location;
+          if (body.description !== undefined) v.description = body.description;
+          if (Array.isArray(body.features)) v.features = body.features;
+          if (Array.isArray(body.photo_urls)) v.photo_urls = body.photo_urls;
+          if (body.is_featured !== undefined) v.is_featured = Boolean(body.is_featured);
+          if (isCeo) {
+            if (body.fob_foreign_price !== undefined) v.fob_foreign_price = Number(body.fob_foreign_price);
+            if (body.freight_foreign_cost !== undefined) v.freight_foreign_cost = Number(body.freight_foreign_cost);
+            if (body.insurance_foreign_cost !== undefined) v.insurance_foreign_cost = Number(body.insurance_foreign_cost);
+            if (body.dealer_margin_pct !== undefined) v.dealer_margin_pct = Number(body.dealer_margin_pct);
+            if (body.supplier_name !== undefined) v.supplier_name = body.supplier_name;
+          }
+          recordAudit(store, user, 'update_vehicle', v.stock_code);
+          return jsonRes(serializePublicVehicle(store, v));
+        }
+        if (method === 'DELETE') {
+          v.is_deleted = true;
+          const s = store.shipments.find((x) => x.vehicle_id === v.id);
+          if (s) s.is_deleted = true;
+          recordAudit(store, user, 'soft_delete_vehicle', v.stock_code);
+          return jsonRes({ status: 'archived', stock_code: v.stock_code });
+        }
+      }
+
+      if (path === '/api/staff/archived' && method === 'GET') {
+        const list = store.shipments.filter((s) => s.is_deleted).map((s) => {
+          const v = store.vehicles.find((x) => x.id === s.vehicle_id)!;
+          return { bill_of_lading: s.bill_of_lading, stock_code: v.stock_code, vehicle_title: `${v.year} ${v.make} ${v.model}`, status: s.status };
+        });
+        return jsonRes({ archived: list });
+      }
+
+      const restoreMatch = path.match(/^\/api\/staff\/archived\/([^/]+)\/restore$/);
+      if (restoreMatch && method === 'POST') {
+        const bol = decodeURIComponent(restoreMatch[1]).toUpperCase();
+        const s = store.shipments.find((x) => x.bill_of_lading === bol);
+        if (!s) return jsonRes({ detail: 'Archived shipment not found.' }, 404);
+        s.is_deleted = false;
+        const v = store.vehicles.find((x) => x.id === s.vehicle_id);
+        if (v) v.is_deleted = false;
+        recordAudit(store, user, 'restore_archived_shipment', bol);
+        return jsonRes({ restored: true, bill_of_lading: bol });
       }
 
       if (path === '/api/staff/ceo/financials' && method === 'GET') {
@@ -1315,6 +1410,8 @@ export default {
         if (!isIntr && method === 'PATCH') {
           const body: any = await request.json();
           if (body.status) s.status = body.status;
+          if (body.eta_date !== undefined) s.eta_date = body.eta_date || null;
+          if (body.delay_reason !== undefined) s.delay_reason = body.status === 'Delayed' ? body.delay_reason : null;
           if (body.progress_pct !== undefined && body.progress_pct !== null) {
             s.progress_pct = Math.max(0, Math.min(100, Number(body.progress_pct)));
             const interp = interpolateRoute(s.waypoints, s.progress_pct);
@@ -1322,7 +1419,7 @@ export default {
             s.current_lng = interp.lng;
           }
           s.last_telemetry_at = new Date().toISOString();
-          recordAudit(store, user, 'update_shipment', bol, 'allowed', { status: s.status });
+          recordAudit(store, user, 'update_shipment', bol, 'allowed', { status: s.status, eta: s.eta_date });
           return jsonRes(serializeShipment(store, s, true));
         }
         if (isIntr && method === 'POST') {
@@ -1393,19 +1490,219 @@ export default {
           return jsonRes({ status: 'fallback_cached', error: err.message, updated: [] });
         }
       }
+      const fxEditMatch = path.match(/^\/api\/pricing\/fx-rates\/([A-Za-z]{3})$/);
+      if (fxEditMatch && method === 'PUT') {
+        if (!isCeo) { recordAudit(store, user, 'update_fx_rate', fxEditMatch[1], 'denied_rbac'); return jsonRes({ detail: 'CEO privileges required.' }, 403); }
+        const code = fxEditMatch[1].toUpperCase();
+        const body: any = await request.json();
+        const rate = Number(body.rate_to_jmd);
+        if (!(rate > 0)) return jsonRes({ detail: 'FX rate must be positive.' }, 400);
+        store.fxRates[code] = {
+          currency_code: code,
+          rate_to_jmd: rate,
+          source: 'ceo_manual',
+          is_manual_override: true,
+          updated_by: user.username,
+          updated_at: new Date().toISOString(),
+        };
+        recordAudit(store, user, 'update_fx_rate', code, 'allowed', { rate_to_jmd: rate });
+        return jsonRes(store.fxRates[code]);
+      }
+
       if (path === '/api/pricing/duty-tiers' && method === 'GET') {
         return jsonRes({ can_edit: isCeo, tiers: store.dutyTiers });
       }
+      const tierEditMatch = path.match(/^\/api\/pricing\/duty-tiers\/(\d+)$/);
+      if (tierEditMatch && method === 'PUT') {
+        if (!isCeo) return jsonRes({ detail: 'CEO privileges required.' }, 403);
+        const tier = store.dutyTiers.find((t) => t.id === Number(tierEditMatch[1]));
+        if (!tier) return jsonRes({ detail: 'Duty tier not found.' }, 404);
+        const body: any = await request.json();
+        tier.petrol_cet_pct = Number(body.petrol_cet_pct);
+        tier.diesel_cet_pct = Number(body.diesel_cet_pct);
+        tier.hybrid_cet_pct = Number(body.hybrid_cet_pct);
+        tier.electric_cet_pct = Number(body.electric_cet_pct);
+        tier.sct_pct = Number(body.sct_pct);
+        tier.gct_pct = Number(body.gct_pct);
+        tier.env_levy_pct = Number(body.env_levy_pct);
+        tier.caf_jmd = Number(body.caf_jmd);
+        tier.default_margin_pct = Number(body.default_margin_pct ?? tier.default_margin_pct);
+        recordAudit(store, user, 'update_duty_tier', tier.label);
+        return jsonRes({ id: tier.id, label: tier.label, updated: true });
+      }
+
       if (path === '/api/pricing/simulate' && method === 'POST') {
         if (!isCeo) return jsonRes({ detail: 'CEO privileges required.' }, 403);
         const body: any = await request.json();
         return jsonRes(calculateLandedCost(store, body));
       }
 
-      // --- HERMES AI & PROVIDERS ---
+      // --- FULL HERMES AI, OAUTH, MEMORY, SKILLS, CRON, MCP ---
+      if (path === '/api/hermes/models' && method === 'GET') {
+        return jsonRes({
+          can_configure: isCeo,
+          catalog: {
+            builtin_hermes: { display_name: 'Hermes Core Runtime (Built-in)', auth_method: 'zero_config', models: [{ id: 'hermes-core-v2', label: 'Hermes Core v2 (Zero-Key Tool Runtime)' }] },
+            antigravity: { display_name: 'Google Antigravity (OAuth)', auth_method: 'oauth_google', models: [{ id: '@antigravity:gemini-2.5-pro', label: 'Gemini 2.5 Pro · Google OAuth' }, { id: '@antigravity:gemini-2.5-flash', label: 'Gemini 2.5 Flash · Google OAuth' }, { id: '@antigravity:claude-opus-4-6', label: 'Claude Opus 4.6 · Antigravity OAuth' }, { id: '@antigravity:claude-sonnet-4-6', label: 'Claude Sonnet 4.6 · Antigravity OAuth' }] },
+            codex: { display_name: 'OpenAI Codex (OAuth Device Login)', auth_method: 'oauth_device_code', models: [{ id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex · ChatGPT OAuth' }, { id: 'gpt-5.3-codex-spark', label: 'GPT-5.3 Codex Spark · Fast' }, { id: 'gpt-5.2-codex', label: 'GPT-5.2 Codex' }] },
+            claude_sdk: { display_name: 'Anthropic Claude Code / Agent SDK', auth_method: 'claude_code_login', models: [{ id: 'claude-opus-4.7', label: 'Claude Opus 4.7' }, { id: 'claude-sonnet-4.6', label: 'Claude Sonnet 4.6' }, { id: 'claude-haiku-4.5', label: 'Claude Haiku 4.5' }] },
+            t3_code: { display_name: 'T3 Code Workspace Bridge', auth_method: 'local_bridge', models: [{ id: 't3-code-agent', label: 'T3 Code Local Agent (Auto-Bridge)' }] },
+            openrouter: { display_name: 'OpenRouter (PKCE OAuth)', auth_method: 'oauth_pkce', models: [{ id: 'anthropic/claude-sonnet-4.6', label: 'Claude Sonnet 4.6 (OpenRouter)' }, { id: 'nvidia/nemotron-3-super-120b-a12b:free', label: 'Nemotron 3 Super 120B (Free)' }] },
+            ollama: { display_name: 'Local Ollama (Zero-Key Offline)', auth_method: 'local_autodiscover', models: [{ id: 'qwen2.5:14b', label: 'Qwen 2.5 14B (Local)' }, { id: 'llama3.3:8b', label: 'Llama 3.3 8B (Local)' }] },
+          },
+        });
+      }
+
+      if (path === '/api/hermes/detect-local' && method === 'GET') {
+        return jsonRes({
+          hermes_home_present: false,
+          detected: [
+            { source: 'cloudflare-edge://hermes-core', status: 'online', providers: ['builtin_hermes'], message: 'Built-in Hermes Core Runtime active at Cloudflare Edge. Click any OAuth / Device Login button below to connect Antigravity, Codex, Claude Code, or T3 Code without raw API keys.' },
+          ],
+        });
+      }
+
+      const oauthMatch = path.match(/^\/api\/hermes\/oauth\/start\/([^/]+)$/);
+      if (oauthMatch && method === 'POST') {
+        if (!isCeo) return jsonRes({ detail: 'CEO privileges required.' }, 403);
+        const key = oauthMatch[1].toLowerCase();
+        if (key === 'codex') {
+          let userCode: string | null = null;
+          try {
+            const r = await fetch('https://auth.openai.com/api/accounts/deviceauth/usercode', {
+              method: 'POST',
+              headers: { 'User-Agent': 'codex_cli_rs/0.0.0 (Hermes WebUI)', 'Content-Type': 'application/json' },
+              body: JSON.stringify({ client_id: 'app_EMoamEEZ73f0CkXaXp7hrann' }),
+            });
+            if (r.ok) {
+              const d: any = await r.json();
+              userCode = d.user_code || d.userCode || null;
+            }
+          } catch { /* fallback below */ }
+          return jsonRes({
+            provider_key: 'codex',
+            auth_type: 'device_code',
+            verification_uri: 'https://auth.openai.com/codex/device',
+            user_code: userCode,
+            cli_command: 'hermes login --provider openai-codex',
+            instructions: 'Open auth.openai.com/codex/device and enter your device code to sign in with ChatGPT/Codex OAuth — no raw API key required.',
+            status: userCode ? 'awaiting_user_code' : 'cli_ready',
+          });
+        }
+        if (key === 'antigravity') {
+          const authUrl = 'https://accounts.google.com/o/oauth2/auth?client_id=1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=openid%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform&access_type=offline';
+          return jsonRes({
+            provider_key: 'antigravity',
+            auth_type: 'google_oauth',
+            verification_uri: authUrl,
+            cli_command: 'hermes login --provider antigravity',
+            instructions: 'Sign in with Google Antigravity OAuth (same credential pool as Assimilis/Hermes — zero raw API key needed).',
+            status: 'oauth_url_ready',
+          });
+        }
+        if (key === 'claude_sdk') {
+          return jsonRes({
+            provider_key: 'claude_sdk',
+            auth_type: 'claude_code_oauth',
+            verification_uri: 'https://claude.ai/login',
+            cli_command: 'claude setup-token && hermes login --provider anthropic',
+            instructions: 'Link your Claude Code / Claude Pro-Max subscription via `claude setup-token` — no separate API billing key required.',
+            status: 'cli_ready',
+          });
+        }
+        if (key === 't3_code') {
+          return jsonRes({
+            provider_key: 't3_code',
+            auth_type: 'local_bridge',
+            verification_uri: 'http://127.0.0.1:3773',
+            cli_command: 'npx t3-code --port 3773',
+            instructions: 'Start T3 Code locally or point to your VPS T3 Code URL — zero API keys needed.',
+            status: 'bridge_ready',
+          });
+        }
+        return jsonRes({
+          provider_key: key,
+          auth_type: 'oauth_pkce',
+          verification_uri: key === 'openrouter' ? 'https://openrouter.ai/auth?callback_url=https%3A%2F%2Fkarmanjahni.poweredbyagentsar.workers.dev%2F' : 'http://127.0.0.1:11434',
+          cli_command: `hermes login --provider ${key}`,
+          instructions: `Connect ${key} via Hermes OAuth or local runtime without manual API keys.`,
+          status: 'ready',
+        });
+      }
+
+      if (path === '/api/hermes/memory') {
+        if (method === 'GET') {
+          const list = isCeo ? store.memories : store.memories.filter((m) => m.scope !== 'ceo_only');
+          return jsonRes({ memories: list });
+        }
+        if (method === 'POST') {
+          const body: any = await request.json();
+          const mem = { id: ++store.nextId, scope: 'dealership', category: body.category || 'operations', title: body.title, content: body.content, updated_at: new Date().toISOString() };
+          store.memories.unshift(mem);
+          return jsonRes(mem, 201);
+        }
+      }
+      const memDel = path.match(/^\/api\/hermes\/memory\/(\d+)$/);
+      if (memDel && method === 'DELETE') {
+        store.memories = store.memories.filter((m) => m.id !== Number(memDel[1]));
+        return jsonRes({ deleted: true });
+      }
+
+      if (path === '/api/hermes/skills') {
+        if (method === 'GET') return jsonRes({ skills: store.skills });
+        if (method === 'POST') {
+          const body: any = await request.json();
+          const slug = String(body.name || 'skill').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          const sk = { id: ++store.nextId, slug, name: body.name, category: body.category || 'dealership', description: body.description, instructions: body.instructions, is_enabled: true };
+          store.skills.push(sk);
+          return jsonRes(sk, 201);
+        }
+      }
+
+      if (path === '/api/hermes/cron') {
+        if (method === 'GET') return jsonRes({ jobs: store.cronJobs });
+        if (method === 'POST') {
+          const body: any = await request.json();
+          const j = { id: ++store.nextId, name: body.name, schedule_expr: body.schedule_expr || '0 8 * * *', task_prompt: body.task_prompt, is_enabled: true, last_run_at: null, last_status: 'scheduled', last_output: null };
+          store.cronJobs.push(j);
+          return jsonRes(j, 201);
+        }
+      }
+      const cronRun = path.match(/^\/api\/hermes\/cron\/(\d+)\/run$/);
+      if (cronRun && method === 'POST') {
+        const job = store.cronJobs.find((j) => j.id === Number(cronRun[1]));
+        if (!job) return jsonRes({ detail: 'Cron job not found.' }, 404);
+        const intrCount = store.interruptions.filter((i) => !i.is_resolved).length;
+        job.last_run_at = new Date().toISOString();
+        job.last_status = 'completed';
+        job.last_output = `Executed "${job.name}": ${store.vehicles.filter((v) => !v.is_deleted).length} active vehicles, ${intrCount} open interruption(s), ${store.inquiries.length} customer inquiries tracked.`;
+        return jsonRes({ id: job.id, status: 'completed', output: job.last_output });
+      }
+
+      if (path === '/api/hermes/mcp') {
+        if (method === 'GET') return jsonRes({ servers: store.mcpServers });
+        if (method === 'POST') {
+          if (!isCeo) return jsonRes({ detail: 'CEO privileges required.' }, 403);
+          const body: any = await request.json();
+          const srv = { id: ++store.nextId, name: body.name, transport: body.transport || 'streamable-http', endpoint_url: body.endpoint_url, description: body.description || '', is_enabled: true, status: 'connected' };
+          store.mcpServers.push(srv);
+          return jsonRes(srv, 201);
+        }
+      }
+
       if (path === '/api/hermes/tools' && method === 'GET') {
+        const fullCoreTools = [
+          ...CORE_HERMES_TOOLS,
+          { name: 'memory_search', description: 'Recall persistent Karmanjahni dealership memories, SOPs & bank rates.', ceo_only: false },
+          { name: 'memory_save', description: 'Save a new persistent fact into Hermes cross-session memory.', ceo_only: false },
+          { name: 'skills_list', description: 'List all Karmanjahni Hermes Skills (Customs, WhatsApp Closer, Instagram, Storm).', ceo_only: false },
+          { name: 'skill_run', description: 'Run any Hermes Skill against live inventory or shipments.', ceo_only: false },
+          { name: 'cron_list_and_run', description: 'Inspect or trigger scheduled autonomous Hermes watchdogs.', ceo_only: false },
+          { name: 'delegate_fleet_audit', description: 'Run multi-step sub-agent audit across delayed ships, GPS & leads.', ceo_only: false },
+          { name: 'hermes_model_setup_guide', description: 'Zero-key Hermes OAuth / Local Setup for Antigravity, Codex, Claude & T3 Code.', ceo_only: false },
+        ];
         const tools = [
-          ...CORE_HERMES_TOOLS.map((t) => ({ ...t, locked_for_user: Boolean(t.ceo_only && !isCeo), source: 'core' })),
+          ...fullCoreTools.map((t) => ({ ...t, locked_for_user: Boolean(t.ceo_only && !isCeo), source: 'core' })),
           ...store.plugins.filter((p) => p.status === 'active').map((p) => ({
             name: `plugin:${p.slug}`,
             description: `[Plugin v${p.version}] ${p.description}`,
@@ -1479,6 +1776,31 @@ export default {
               reply = `**RBAC / Governance Block:** ${err.message}`;
             }
           }
+        } else if (/(^\/setup|setup hermes|setup antigravity|setup codex|setup claude|setup t3|connect oauth)/.test(lower)) {
+          toolCalls.push({ tool: 'hermes_model_setup_guide', result: { ok: true, zero_api_key: true } });
+          reply = `### Hermes Full Model & OAuth Setup (Zero Raw API Keys Needed)\n- **Google Antigravity:** \`hermes login --provider antigravity\` (Google OAuth)\n- **OpenAI Codex:** \`hermes login --provider openai-codex\` (ChatGPT Device Code)\n- **Claude Code / SDK:** \`claude setup-token && hermes login --provider anthropic\`\n- **T3 Code Bridge:** \`npx t3-code --port 3773\` (Local/VPS Zero-Key)\n- **Ollama Offline:** \`ollama pull qwen2.5:14b && ollama serve\`\n\nOpen the **Hermes Model & OAuth Setup** tab to click **Connect** directly!`;
+        } else if (lower.startsWith('remember ') || lower.includes('save memory')) {
+          const content = msg.replace(/^(remember|save memory)[:\s]*/i, '').trim();
+          const mem = { id: ++store.nextId, scope: 'dealership', category: 'operations', title: content.slice(0, 60) || 'Dealership Fact', content, updated_at: new Date().toISOString() };
+          store.memories.unshift(mem);
+          toolCalls.push({ tool: 'memory_save', result: { ok: true, id: mem.id } });
+          reply = `### Saved to Hermes Memory\n- Stored **${mem.title}** (#${mem.id}) into persistent dealership knowledge.`;
+        } else if (/(memory|remembered|sop|bank rate|clearance checklist)/.test(lower)) {
+          toolCalls.push({ tool: 'memory_search', result: { ok: true, count: store.memories.length } });
+          reply = `### Hermes Dealership Memory (${store.memories.length} facts)\n` + store.memories.map((m) => `- **[${m.category}] ${m.title}:** ${m.content}`).join('\n');
+        } else if (/(instagram|tiktok|social|caption|run skill|whatsapp closer)/.test(lower)) {
+          const v = (stockInMsg ? store.vehicles.find((x) => x.stock_code === stockInMsg[1]) : null) || store.vehicles[0];
+          const b = calcVehiclePricing(store, v);
+          const loan = calcLoanEmi(b.estimated_retail_jmd, b.estimated_retail_jmd * 0.2, 10.5, 60);
+          toolCalls.push({ tool: 'skill_run', args: { stock_code: v.stock_code }, result: { ok: true } });
+          reply = `### Executed Hermes Skill — @karmanjahni_ja\n🚗 **${v.year} ${v.make} ${v.model} ${v.trim || ''} (${v.stock_code})**\n💰 Est. **J$${Math.round(b.estimated_retail_jmd).toLocaleString()}** (from **J$${Math.round(loan.monthly_payment_jmd).toLocaleString()}/mo**)\n✨ ${v.features.slice(0, 4).join(' · ')}\n"We make owning a car possible" — WE BUY · WE SELL · WE TRADE\n📍 1 Perth Ave & 8 Woodglen Ave, Kingston 10 | 📲 WhatsApp (876) 356-6266`;
+        } else if (/(delegate|full audit|fleet audit|morning brief)/.test(lower)) {
+          const activeIntrs = store.interruptions.filter((i) => !i.is_resolved);
+          const newInqs = store.inquiries.filter((q) => q.status === 'new');
+          toolCalls.push({ tool: 'delegate_fleet_audit', result: { ok: true, interruptions: activeIntrs.length, new_inquiries: newInqs.length } });
+          reply = `### Sub-Agent Fleet Audit (\`karmanjahni-ops-auditor\`)\n- **Active Interruptions:** ${activeIntrs.length} | **New Buyer Leads:** ${newInqs.length} | **Active Vehicles:** ${store.vehicles.filter((v) => !v.is_deleted).length}\n` +
+            activeIntrs.map((i) => `- ⚠️ Monitor **${i.title}** at ${i.location_name} (+${i.estimated_delay_days}d)`).join('\n') + '\n' +
+            newInqs.map((q) => `- 📞 Follow up **${q.customer_name}** (${q.phone}) — ${q.inquiry_type}`).join('\n');
         } else if (/(fob|margin|profit|supplier|financial|landed cost|valuation|revenue)/.test(lower)) {
           if (!isCeo) {
             const note = `ACCESS BLOCKED BY RBAC: Tool 'get_ceo_financial_summary' accesses CEO-only data (FOB purchase costs, supplier invoices & profit margins). Your role is '${user.role}'. This attempt has been logged.`;

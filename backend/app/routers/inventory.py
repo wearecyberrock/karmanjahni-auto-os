@@ -41,9 +41,12 @@ class VehicleCreateRequest(BaseModel):
     lot_location: str = Field(default="In Transit → Port of Kingston")
     description: str | None = None
     features: list[str] = Field(default_factory=list)
+    photo_urls: list[str] = Field(default_factory=list)
+    deposit_paid: bool = Field(default=True)
     bill_of_lading: str = Field(..., min_length=4, max_length=48)
     vessel_name: str = Field(default="MV Caribbean Highway")
     shipping_line: str = Field(default="NYK RoRo")
+    departure_date: date | None = None
     eta_date: date | None = None
     # Cost inputs (if regular staff logs a vehicle, default FOB can be placeholder updated by CEO)
     fob_foreign_price: Decimal = Field(default=Decimal("10000.00"), ge=0)
@@ -51,6 +54,37 @@ class VehicleCreateRequest(BaseModel):
     insurance_foreign_cost: Decimal = Field(default=Decimal("200.00"), ge=0)
     base_currency: str = Field(default="USD")
     dealer_margin_pct: Decimal = Field(default=Decimal("14.00"), ge=0, le=100)
+    supplier_name: str | None = None
+    supplier_invoice_ref: str | None = None
+
+
+class VehicleUpdateRequest(BaseModel):
+    make: str | None = None
+    model: str | None = None
+    trim: str | None = None
+    year: int | None = Field(default=None, ge=1990, le=2030)
+    category: str | None = None
+    fuel_type: str | None = None
+    transmission: str | None = None
+    drive_type: str | None = None
+    engine_cc: int | None = Field(default=None, ge=0)
+    weight_kg: int | None = Field(default=None, ge=1)
+    color: str | None = None
+    mileage_km: int | None = Field(default=None, ge=0)
+    origin_country: str | None = None
+    origin_port: str | None = None
+    lot_location: str | None = None
+    description: str | None = None
+    features: list[str] | None = None
+    photo_urls: list[str] | None = None
+    is_featured: bool | None = None
+    deposit_paid: bool | None = None
+    # CEO-only financial fields (ignored/blocked if non-CEO)
+    fob_foreign_price: Decimal | None = Field(default=None, ge=0)
+    freight_foreign_cost: Decimal | None = Field(default=None, ge=0)
+    insurance_foreign_cost: Decimal | None = Field(default=None, ge=0)
+    base_currency: str | None = None
+    dealer_margin_pct: Decimal | None = Field(default=None, ge=0, le=100)
     supplier_name: str | None = None
     supplier_invoice_ref: str | None = None
 
@@ -67,6 +101,12 @@ def list_staff_vehicles(user: User = Depends(require_staff), db: Session = Depen
 
 @router.post("/vehicles", status_code=201)
 def create_vehicle(payload: VehicleCreateRequest, user: User = Depends(require_staff), db: Session = Depends(get_db)):
+    # SRS F-02 SR-2 & AC-2: Require deposit paid confirmation before saving an active vehicle record
+    if not payload.deposit_paid:
+        raise HTTPException(
+            status_code=400,
+            detail="Deposit confirmation is required before saving an active vehicle record (SRS F-02 SR-2).",
+        )
     bol = payload.bill_of_lading.strip().upper()
     if not is_valid_bol(bol):
         raise HTTPException(status_code=400, detail="Invalid Bill of Lading format (alphanumeric/hyphens only).")
@@ -75,7 +115,6 @@ def create_vehicle(payload: VehicleCreateRequest, user: User = Depends(require_s
     if db.query(Shipment).filter(Shipment.bill_of_lading == bol).first():
         raise HTTPException(status_code=409, detail="Bill of Lading already exists.")
 
-    # Non-CEO staff cannot set custom dealer margins; enforce default 14%
     margin = payload.dealer_margin_pct if is_ceo(user) else Decimal("14.00")
 
     vehicle = Vehicle(
@@ -97,6 +136,7 @@ def create_vehicle(payload: VehicleCreateRequest, user: User = Depends(require_s
         lot_location=payload.lot_location,
         description=payload.description,
         features_json=json.dumps(payload.features),
+        photo_urls_json=json.dumps(payload.photo_urls),
         fob_foreign_price=payload.fob_foreign_price,
         freight_foreign_cost=payload.freight_foreign_cost,
         insurance_foreign_cost=payload.insurance_foreign_cost,
@@ -126,15 +166,108 @@ def create_vehicle(payload: VehicleCreateRequest, user: User = Depends(require_s
         speed_knots=16.5,
         progress_pct=15.0,
         route_waypoints_json=json.dumps(waypoints),
-        departure_date=date.today(),
+        departure_date=payload.departure_date or date.today(),
         original_eta=payload.eta_date,
         eta_date=payload.eta_date,
     )
     db.add(shipment)
     db.commit()
     db.refresh(vehicle)
-    record_audit(db, user, "create_vehicle", vehicle.stock_code, details={"bol": bol})
+    record_audit(db, user, "create_vehicle", vehicle.stock_code, details={"bol": bol, "photos": len(payload.photo_urls)})
     return serialize_staff_vehicle(db, vehicle, user)
+
+
+@router.put("/vehicles/{vehicle_id}")
+def update_vehicle(
+    vehicle_id: int,
+    payload: VehicleUpdateRequest,
+    user: User = Depends(require_staff),
+    db: Session = Depends(get_db),
+):
+    vehicle = db.get(Vehicle, vehicle_id)
+    if not vehicle or vehicle.is_deleted:
+        raise HTTPException(status_code=404, detail="Vehicle not found.")
+
+    for attr in (
+        "make", "model", "trim", "year", "drive_type", "engine_cc", "weight_kg",
+        "color", "mileage_km", "origin_country", "origin_port", "lot_location",
+        "description", "is_featured", "deposit_paid",
+    ):
+        val = getattr(payload, attr)
+        if val is not None:
+            setattr(vehicle, attr, val.strip() if isinstance(val, str) else val)
+
+    if payload.category is not None:
+        vehicle.category = payload.category.strip().lower()
+    if payload.fuel_type is not None:
+        vehicle.fuel_type = payload.fuel_type.strip().lower()
+    if payload.transmission is not None:
+        vehicle.transmission = payload.transmission.strip().lower()
+    if payload.features is not None:
+        vehicle.features_json = json.dumps(payload.features)
+    if payload.photo_urls is not None:
+        vehicle.photo_urls_json = json.dumps(payload.photo_urls)
+
+    # CEO-only financial fields
+    if is_ceo(user):
+        if payload.fob_foreign_price is not None:
+            vehicle.fob_foreign_price = payload.fob_foreign_price
+        if payload.freight_foreign_cost is not None:
+            vehicle.freight_foreign_cost = payload.freight_foreign_cost
+        if payload.insurance_foreign_cost is not None:
+            vehicle.insurance_foreign_cost = payload.insurance_foreign_cost
+        if payload.base_currency is not None:
+            vehicle.base_currency = payload.base_currency.strip().upper()
+        if payload.dealer_margin_pct is not None:
+            vehicle.dealer_margin_pct = payload.dealer_margin_pct
+        if payload.supplier_name is not None:
+            vehicle.supplier_name = payload.supplier_name
+        if payload.supplier_invoice_ref is not None:
+            vehicle.supplier_invoice_ref = payload.supplier_invoice_ref
+
+    vehicle.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(vehicle)
+    record_audit(db, user, "update_vehicle", vehicle.stock_code)
+    return serialize_staff_vehicle(db, vehicle, user)
+
+
+@router.get("/archived")
+def list_archived_shipments(user: User = Depends(require_staff), db: Session = Depends(get_db)):
+    archived = (
+        db.query(Shipment)
+        .join(Vehicle, Shipment.vehicle_id == Vehicle.id)
+        .filter((Shipment.is_deleted.is_(True)) | (Vehicle.is_deleted.is_(True)))
+        .order_by(Shipment.deleted_at.desc())
+        .all()
+    )
+    return {
+        "archived": [
+            {
+                "bill_of_lading": s.bill_of_lading,
+                "stock_code": s.vehicle.stock_code,
+                "vehicle_title": f"{s.vehicle.year} {s.vehicle.make} {s.vehicle.model}",
+                "status": s.status,
+                "deleted_at": s.deleted_at.isoformat() if s.deleted_at else None,
+            }
+            for s in archived
+        ]
+    }
+
+
+@router.post("/archived/{bol}/restore")
+def restore_archived_shipment(bol: str, user: User = Depends(require_staff), db: Session = Depends(get_db)):
+    clean = bol.strip().upper()
+    shipment = db.query(Shipment).filter(Shipment.bill_of_lading == clean).first()
+    if not shipment or (not shipment.is_deleted and not shipment.vehicle.is_deleted):
+        raise HTTPException(status_code=404, detail="Archived shipment not found.")
+    shipment.is_deleted = False
+    shipment.deleted_at = None
+    shipment.vehicle.is_deleted = False
+    shipment.vehicle.deleted_at = None
+    db.commit()
+    record_audit(db, user, "restore_archived_shipment", clean)
+    return {"restored": True, "bill_of_lading": clean, "stock_code": shipment.vehicle.stock_code}
 
 
 @router.post("/vehicles/{vehicle_id}/photos")
