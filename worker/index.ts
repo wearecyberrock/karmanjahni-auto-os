@@ -14,9 +14,16 @@
  *  - Static Vite SPA assets via env.ASSETS binding for all non-API routes.
  */
 
+interface KVNamespaceLike {
+  get: (key: string) => Promise<string | null>;
+  put: (key: string, value: string) => Promise<void>;
+}
+
 interface Env {
   ASSETS: { fetch: (req: Request) => Promise<Response> };
+  STORE_KV?: KVNamespaceLike;
   JWT_SECRET?: string;
+  SYNC_SECRET?: string;
 }
 
 type Role = 'owner' | 'purchasing_manager' | 'sales_staff' | 'internal_staff';
@@ -1095,6 +1102,106 @@ function runPluginLogic(store: Store, plugin: PluginRecord, user: UserRecord, pa
   return { plugin: plugin.slug, type: plugin.plugin_type, output };
 }
 
+interface PublishedSnapshot {
+  published_at: string;
+  source: string;
+  vehicles: any[];
+  shipments: any[];
+  lots: any[];
+}
+
+interface CloudLeadItem {
+  id: number;
+  external_ref: string;
+  vehicle_id: number | null;
+  vehicle_stock_code: string | null;
+  vehicle_title: string | null;
+  inquiry_type: string;
+  customer_name: string;
+  phone: string;
+  email: string | null;
+  preferred_date: string | null;
+  trade_in_details: string | null;
+  message: string | null;
+  status: string;
+  acknowledged: boolean;
+  created_at: string;
+}
+
+let cachedPublishedSnapshot: PublishedSnapshot | null = null;
+let cachedCloudLeads: CloudLeadItem[] | null = null;
+
+async function loadPublishedSnapshot(env: Env): Promise<PublishedSnapshot | null> {
+  if (cachedPublishedSnapshot) return cachedPublishedSnapshot;
+  if (env.STORE_KV) {
+    try {
+      const raw = await env.STORE_KV.get('published_snapshot');
+      if (raw) {
+        cachedPublishedSnapshot = JSON.parse(raw);
+        return cachedPublishedSnapshot;
+      }
+    } catch { /* ignore */ }
+  }
+  return null;
+}
+
+async function savePublishedSnapshot(env: Env, snap: PublishedSnapshot): Promise<boolean> {
+  cachedPublishedSnapshot = snap;
+  if (env.STORE_KV) {
+    try {
+      await env.STORE_KV.put('published_snapshot', JSON.stringify(snap));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+async function loadCloudLeads(env: Env, store: ReturnType<typeof getStore>): Promise<CloudLeadItem[]> {
+  if (cachedCloudLeads) return cachedCloudLeads;
+  if (env.STORE_KV) {
+    try {
+      const raw = await env.STORE_KV.get('website_inquiries');
+      if (raw) {
+        cachedCloudLeads = JSON.parse(raw);
+        return cachedCloudLeads!;
+      }
+    } catch { /* ignore */ }
+  }
+  cachedCloudLeads = store.inquiries.map((inq) => ({
+    id: inq.id,
+    external_ref: `cf-seed-${inq.id}`,
+    vehicle_id: inq.vehicle_id,
+    vehicle_stock_code: null,
+    vehicle_title: null,
+    inquiry_type: inq.inquiry_type,
+    customer_name: inq.customer_name,
+    phone: inq.phone,
+    email: inq.email,
+    preferred_date: inq.preferred_date,
+    trade_in_details: inq.trade_in_details,
+    message: inq.message,
+    status: inq.status,
+    acknowledged: false,
+    created_at: inq.created_at,
+  }));
+  return cachedCloudLeads;
+}
+
+async function saveCloudLeads(env: Env, leads: CloudLeadItem[]): Promise<boolean> {
+  cachedCloudLeads = leads;
+  if (env.STORE_KV) {
+    try {
+      await env.STORE_KV.put('website_inquiries', JSON.stringify(leads.slice(0, 200)));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -1107,13 +1214,94 @@ export default {
 
     const store = getStore();
     const secret = env.JWT_SECRET || 'karmanjahni-edge-secret-2026';
+    const syncSecret = env.SYNC_SECRET || 'kj-local-bridge-2026';
 
     try {
       if (path === '/api/health') {
-        return jsonRes({ status: 'ok', app: 'Karmanjahni Auto OS', runtime: 'cloudflare-workers', version: '2.0.0' });
+        const snap = await loadPublishedSnapshot(env);
+        const leads = await loadCloudLeads(env, store);
+        return jsonRes({
+          status: 'ok',
+          app: 'Karmanjahni Auto OS',
+          runtime: 'cloudflare-public-extension',
+          hermes_mode: 'local-desktop-only',
+          kv_backed: Boolean(env.STORE_KV),
+          published_at: snap?.published_at || null,
+          published_vehicles_count: snap ? snap.vehicles.length : store.vehicles.filter((v) => !v.is_deleted && v.deposit_paid).length,
+          queued_inquiries_count: leads.filter((l) => !l.acknowledged).length,
+          version: '2.1.0',
+        });
       }
 
-      // --- PUBLIC ENDPOINTS ---
+      // --- LOCAL DESKTOP <-> CLOUDFLARE TWO-WAY SYNC BRIDGE ---
+      const reqSyncToken = request.headers.get('X-Karmanjahni-Sync-Token') || '';
+      if (path === '/api/sync/status' && method === 'GET') {
+        const snap = await loadPublishedSnapshot(env);
+        const leads = await loadCloudLeads(env, store);
+        return jsonRes({
+          ok: true,
+          runtime: 'cloudflare-public-extension',
+          kv_backed: Boolean(env.STORE_KV),
+          published_at: snap?.published_at || null,
+          published_vehicles: snap ? snap.vehicles.length : store.vehicles.filter((v) => !v.is_deleted).length,
+          published_shipments: snap ? snap.shipments.length : store.shipments.filter((s) => !s.is_deleted).length,
+          pending_inquiries: leads.filter((l) => !l.acknowledged).length,
+          total_inquiries: leads.length,
+        });
+      }
+
+      if (path === '/api/sync/publish' && method === 'POST') {
+        if (reqSyncToken !== syncSecret) {
+          return jsonRes({ detail: 'Invalid X-Karmanjahni-Sync-Token.' }, 401);
+        }
+        const body: any = await request.json();
+        const vehicles = Array.isArray(body.vehicles) ? body.vehicles : [];
+        const shipments = Array.isArray(body.shipments) ? body.shipments : [];
+        const lots = Array.isArray(body.lots) ? body.lots : KARMANJAHNI_LOTS;
+        const snap: PublishedSnapshot = {
+          published_at: body.published_at || new Date().toISOString(),
+          source: body.source || 'karmanjahni-local-desktop',
+          vehicles,
+          shipments,
+          lots,
+        };
+        const kvPersisted = await savePublishedSnapshot(env, snap);
+        return jsonRes({
+          ok: true,
+          published_at: snap.published_at,
+          published_vehicles: vehicles.length,
+          published_shipments: shipments.length,
+          kv_persisted: kvPersisted,
+        });
+      }
+
+      if (path === '/api/sync/inquiries' && method === 'GET' && reqSyncToken) {
+        if (reqSyncToken !== syncSecret) {
+          return jsonRes({ detail: 'Invalid X-Karmanjahni-Sync-Token.' }, 401);
+        }
+        const leads = await loadCloudLeads(env, store);
+        return jsonRes({ count: leads.length, inquiries: leads });
+      }
+
+      if (path === '/api/sync/inquiries/ack' && method === 'POST') {
+        if (reqSyncToken !== syncSecret) {
+          return jsonRes({ detail: 'Invalid X-Karmanjahni-Sync-Token.' }, 401);
+        }
+        const body: any = await request.json();
+        const refs = new Set<string>(Array.isArray(body.external_refs) ? body.external_refs : []);
+        const leads = await loadCloudLeads(env, store);
+        let acked = 0;
+        for (const lead of leads) {
+          if (refs.has(lead.external_ref) && !lead.acknowledged) {
+            lead.acknowledged = true;
+            acked++;
+          }
+        }
+        await saveCloudLeads(env, leads);
+        return jsonRes({ ok: true, acknowledged_count: acked });
+      }
+
+      // --- PUBLIC ENDPOINTS (24/7 Cloudflare Storefront) ---
       if (path === '/api/public/brand' && method === 'GET') {
         return jsonRes({
           company_name: 'Karmanjahni Company Limited',
@@ -1133,17 +1321,22 @@ export default {
         const maxPrice = url.searchParams.get('max_price_jmd') ? Number(url.searchParams.get('max_price_jmd')) : null;
         const sort = url.searchParams.get('sort') || 'featured';
 
-        let items = store.vehicles
-          .filter((v) => !v.is_deleted && v.deposit_paid)
-          .filter((v) => (!category || category === 'all' || v.category === category))
-          .filter((v) => (!fuel || fuel === 'all' || v.fuel_type === fuel))
-          .filter((v) => (!trans || trans === 'all' || v.transmission === trans))
+        const snap = await loadPublishedSnapshot(env);
+        const baseItems: any[] = snap
+          ? snap.vehicles
+          : store.vehicles
+              .filter((v) => !v.is_deleted && v.deposit_paid && (v as any).show_on_website !== false)
+              .map((v) => serializePublicVehicle(store, v));
+
+        let items = baseItems
+          .filter((v) => (!category || category === 'all' || String(v.category || '').toLowerCase() === category))
+          .filter((v) => (!fuel || fuel === 'all' || String(v.fuel_type || '').toLowerCase() === fuel))
+          .filter((v) => (!trans || trans === 'all' || String(v.transmission || '').toLowerCase() === trans))
           .filter((v) => {
             if (!q) return true;
             const hay = `${v.make} ${v.model} ${v.trim || ''} ${v.color || ''} ${v.origin_country} ${v.stock_code} ${v.fuel_type}`.toLowerCase();
             return q.split(/\s+/).every((tok) => hay.includes(tok));
           })
-          .map((v) => serializePublicVehicle(store, v))
           .filter((item) => {
             if (section === 'available' && item.availability !== 'Available Now') return false;
             if (section === 'upcoming' && item.availability === 'Available Now') return false;
@@ -1157,12 +1350,15 @@ export default {
         else if (sort === 'mileage_asc') items.sort((a, b) => (a.mileage_km ?? 9e9) - (b.mileage_km ?? 9e9));
         else items.sort((a, b) => Number(b.is_featured) - Number(a.is_featured) || b.year - a.year);
 
-        return jsonRes({ count: items.length, vehicles: items });
+        return jsonRes({ count: items.length, vehicles: items, published_at: snap?.published_at || null });
       }
 
       if (path === '/api/public/compare' && method === 'GET') {
         const ids = (url.searchParams.get('ids') || '').split(',').map((x) => Number(x.trim())).filter(Boolean);
-        const items = store.vehicles.filter((v) => !v.is_deleted && ids.includes(v.id)).map((v) => serializePublicVehicle(store, v));
+        const snap = await loadPublishedSnapshot(env);
+        const items = snap
+          ? snap.vehicles.filter((v) => ids.includes(Number(v.id)))
+          : store.vehicles.filter((v) => !v.is_deleted && ids.includes(v.id)).map((v) => serializePublicVehicle(store, v));
         return jsonRes({ vehicles: items });
       }
 
@@ -1172,6 +1368,10 @@ export default {
       }
 
       if (path === '/api/public/map-preview' && method === 'GET') {
+        const snap = await loadPublishedSnapshot(env);
+        if (snap) {
+          return jsonRes({ lots: snap.lots || KARMANJAHNI_LOTS, shipments: snap.shipments, published_at: snap.published_at });
+        }
         return jsonRes({
           lots: KARMANJAHNI_LOTS,
           shipments: store.shipments.filter((s) => !s.is_deleted).map((s) => serializeShipment(store, s, false)),
@@ -1180,8 +1380,14 @@ export default {
 
       if (path === '/api/public/inquiries' && method === 'POST') {
         const body: any = await request.json();
+        const snap = await loadPublishedSnapshot(env);
+        const catalog = snap ? snap.vehicles : store.vehicles.map((v) => serializePublicVehicle(store, v));
+        const matchedVeh = body.vehicle_id ? catalog.find((v: any) => Number(v.id) === Number(body.vehicle_id)) : null;
+
+        const leadId = ++store.nextId;
+        const extRef = `cf-inq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const inq: InquiryRecord = {
-          id: ++store.nextId,
+          id: leadId,
           vehicle_id: body.vehicle_id || null,
           inquiry_type: body.inquiry_type || 'test_drive',
           customer_name: String(body.customer_name || '').trim(),
@@ -1194,7 +1400,23 @@ export default {
           created_at: new Date().toISOString(),
         };
         store.inquiries.unshift(inq);
-        return jsonRes({ id: inq.id, status: inq.status, message: 'Thank you! A Karmanjahni advisor in Kingston will contact you shortly.' }, 201);
+
+        const leads = await loadCloudLeads(env, store);
+        leads.unshift({
+          ...inq,
+          external_ref: extRef,
+          vehicle_stock_code: matchedVeh?.stock_code || null,
+          vehicle_title: matchedVeh?.title || null,
+          acknowledged: false,
+        });
+        await saveCloudLeads(env, leads);
+
+        return jsonRes({
+          id: inq.id,
+          external_ref: extRef,
+          status: inq.status,
+          message: 'Thank you! Your request has been queued for the Karmanjahni Kingston office team.',
+        }, 201);
       }
 
       // --- AUTH ---
@@ -1927,6 +2149,67 @@ export default {
         } catch (err: any) {
           return jsonRes({ detail: err.message }, err.message.includes('approval') || err.message.includes('permitted') ? 403 : 400);
         }
+      }
+
+      // --- WEBSITE SYNC & VISIBILITY (STAFF DEMO FALLBACK ON CLOUDFLARE) ---
+      const visMatch = path.match(/^\/api\/staff\/vehicles\/(\d+)\/visibility$/);
+      if (visMatch && method === 'PATCH') {
+        const v: any = store.vehicles.find((x) => x.id === Number(visMatch[1]) && !x.is_deleted);
+        if (!v) return jsonRes({ detail: 'Vehicle not found.' }, 404);
+        const body: any = await request.json();
+        v.show_on_website = Boolean(body.show_on_website);
+        return jsonRes({ id: v.id, stock_code: v.stock_code, show_on_website: v.show_on_website });
+      }
+
+      if (path === '/api/sync/config' && method === 'GET') {
+        const snap = await loadPublishedSnapshot(env);
+        const leads = await loadCloudLeads(env, store);
+        const active = store.vehicles.filter((v) => !v.is_deleted && v.deposit_paid);
+        const visible = active.filter((v: any) => v.show_on_website !== false);
+        return jsonRes({
+          cloudflare_url: url.origin,
+          sync_token_masked: 'kj-l••••026',
+          can_edit_config: isCeo,
+          auto_sync_enabled: true,
+          last_push_at: snap?.published_at || null,
+          last_pull_at: null,
+          last_published_count: snap ? snap.vehicles.length : visible.length,
+          last_pulled_leads_count: leads.length,
+          last_sync_status: snap ? 'synced' : 'cloudflare_public_extension',
+          last_sync_error: null,
+          local_stats: {
+            total_active_vehicles: active.length,
+            visible_on_website: visible.length,
+            hidden_internal_only: active.length - visible.length,
+            new_leads_count: leads.filter((l) => l.status === 'new').length,
+            total_leads_count: leads.length,
+          },
+        });
+      }
+
+      if (path === '/api/sync/inquiries' && method === 'GET') {
+        const leads = await loadCloudLeads(env, store);
+        return jsonRes({
+          count: leads.length,
+          inquiries: leads.map((l) => ({
+            ...l,
+            vehicle_label: l.vehicle_title || l.vehicle_stock_code || null,
+            source_channel: 'cloudflare_website',
+            staff_notes: null,
+          })),
+        });
+      }
+
+      const inqPatch = path.match(/^\/api\/sync\/inquiries\/(\d+)$/);
+      if (inqPatch && method === 'PATCH') {
+        const leads = await loadCloudLeads(env, store);
+        const lead: any = leads.find((l) => l.id === Number(inqPatch[1]));
+        if (!lead) return jsonRes({ detail: 'Inquiry not found.' }, 404);
+        const body: any = await request.json();
+        if (body.status) lead.status = body.status;
+        if (body.staff_notes !== undefined) lead.staff_notes = body.staff_notes;
+        await saveCloudLeads(env, leads);
+        return jsonRes({ id: lead.id, status: lead.status, staff_notes: lead.staff_notes || null });
       }
 
       return jsonRes({ detail: `API route not found: ${method} ${path}` }, 404);

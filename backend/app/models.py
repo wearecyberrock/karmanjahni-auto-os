@@ -76,6 +76,7 @@ class Vehicle(Base):
     lot_location: Mapped[str] = mapped_column(String(120), nullable=False, default="1 Perth Ave, Kingston 10")
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_featured: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    show_on_website: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     # STRICT CEO-ONLY FINANCIAL FIELDS — NEVER exposed to public or non-CEO staff (including via Hermes!)
     fob_foreign_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
@@ -235,6 +236,10 @@ class CustomerInquiry(Base):
     trade_in_details: Mapped[str | None] = mapped_column(Text, nullable=True)
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="new")  # new | contacted | scheduled | closed
+    source_channel: Mapped[str] = mapped_column(String(32), nullable=False, default="local")  # local | cloudflare_website
+    external_ref: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True, index=True)
+    vehicle_label: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    staff_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -386,4 +391,25 @@ class HermesMcpServer(Base):
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="ready")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CloudSyncConfig(Base):
+    """Stores pairing settings & sync telemetry between the local Desktop App and the 24/7 Cloudflare Public Website."""
+
+    __tablename__ = "cloud_sync_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    cloudflare_url: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="https://karmanjahni.poweredbyagentsar.workers.dev"
+    )
+    sync_token: Mapped[str] = mapped_column(String(128), nullable=False, default="kj-local-bridge-2026")
+    auto_sync_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_push_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_pull_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_published_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_pulled_leads_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_sync_status: Mapped[str] = mapped_column(String(32), nullable=False, default="not_synced_yet")
+    last_sync_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
 

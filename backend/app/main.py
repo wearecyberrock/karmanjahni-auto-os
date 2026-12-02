@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.database import SessionLocal, init_db
-from app.routers import auth, hermes, inventory, plugins, pricing, public, tracking
+from app.routers import auth, hermes, inventory, plugins, pricing, public, sync, tracking
 from app.seed import seed_database
 
 
@@ -52,10 +52,17 @@ def create_app() -> FastAPI:
     app.include_router(pricing.router)
     app.include_router(hermes.router)
     app.include_router(plugins.router)
+    app.include_router(sync.router)
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "app": settings.app_name, "version": "2.0.0"}
+        return {
+            "status": "ok",
+            "app": settings.app_name,
+            "runtime": "local-desktop",
+            "hermes_mode": "full-local",
+            "version": "2.1.0",
+        }
 
     # Serve built frontend SPA when available (single-port production deployment)
     frontend_dist = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"

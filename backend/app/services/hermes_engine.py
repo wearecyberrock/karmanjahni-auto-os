@@ -100,6 +100,12 @@ CORE_TOOLS = [
         "parameters": {},
     },
     {
+        "name": "sync_website_and_leads",
+        "description": "Push public-safe vehicles to the 24/7 Cloudflare website and pull new customer inquiries into the local desktop app.",
+        "ceo_only": False,
+        "parameters": {"action": "full|push|pull"},
+    },
+    {
         "name": "draft_hermes_plugin",
         "description": "Draft a new Hermes plugin (submitted for CEO approval before activation).",
         "ceo_only": False,
@@ -663,6 +669,19 @@ def execute_hermes_tool(db: Session, user: User, tool_name: str, args: dict | No
             ],
         }
 
+    if tool_name == "sync_website_and_leads":
+        from app.routers.sync import execute_pull_leads_from_cloudflare, execute_push_to_cloudflare
+        action = str(params.get("action") or "full").lower()
+        try:
+            out: dict = {"action": action}
+            if action in ("full", "push"):
+                out["push"] = execute_push_to_cloudflare(db, user)
+            if action in ("full", "pull"):
+                out["pull"] = execute_pull_leads_from_cloudflare(db, user)
+            return {"ok": True, "data": out}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
     return {"ok": False, "error": f"Tool '{tool_name}' is not implemented."}
 
 
@@ -671,6 +690,11 @@ def _detect_intent_and_tools(message: str, db: Session) -> list[tuple[str, dict]
     text = (message or "").strip()
     lower = text.lower()
     planned: list[tuple[str, dict]] = []
+
+    if any(k in lower for k in ("sync website", "publish to website", "push to cloudflare", "pull leads", "sync cloudflare", "push website")):
+        act = "push" if ("push" in lower or "publish" in lower) and "pull" not in lower else ("pull" if "pull" in lower and "push" not in lower else "full")
+        planned.append(("sync_website_and_leads", {"action": act}))
+        return planned
 
     # Check explicit plugin invocation: "run plugin <slug>"
     m_plug = re.search(r"plugin[:\s]+([a-z0-9_\-]+)", lower)

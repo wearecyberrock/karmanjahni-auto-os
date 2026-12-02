@@ -43,6 +43,7 @@ class VehicleCreateRequest(BaseModel):
     features: list[str] = Field(default_factory=list)
     photo_urls: list[str] = Field(default_factory=list)
     deposit_paid: bool = Field(default=True)
+    show_on_website: bool = Field(default=True)
     bill_of_lading: str = Field(..., min_length=4, max_length=48)
     vessel_name: str = Field(default="MV Caribbean Highway")
     shipping_line: str = Field(default="NYK RoRo")
@@ -78,6 +79,7 @@ class VehicleUpdateRequest(BaseModel):
     features: list[str] | None = None
     photo_urls: list[str] | None = None
     is_featured: bool | None = None
+    show_on_website: bool | None = None
     deposit_paid: bool | None = None
     # CEO-only financial fields (ignored/blocked if non-CEO)
     fob_foreign_price: Decimal | None = Field(default=None, ge=0)
@@ -87,6 +89,10 @@ class VehicleUpdateRequest(BaseModel):
     dealer_margin_pct: Decimal | None = Field(default=None, ge=0, le=100)
     supplier_name: str | None = None
     supplier_invoice_ref: str | None = None
+
+
+class VisibilityToggleRequest(BaseModel):
+    show_on_website: bool
 
 
 @router.get("/vehicles")
@@ -137,6 +143,7 @@ def create_vehicle(payload: VehicleCreateRequest, user: User = Depends(require_s
         description=payload.description,
         features_json=json.dumps(payload.features),
         photo_urls_json=json.dumps(payload.photo_urls),
+        show_on_website=payload.show_on_website,
         fob_foreign_price=payload.fob_foreign_price,
         freight_foreign_cost=payload.freight_foreign_cost,
         insurance_foreign_cost=payload.insurance_foreign_cost,
@@ -191,7 +198,7 @@ def update_vehicle(
     for attr in (
         "make", "model", "trim", "year", "drive_type", "engine_cc", "weight_kg",
         "color", "mileage_km", "origin_country", "origin_port", "lot_location",
-        "description", "is_featured", "deposit_paid",
+        "description", "is_featured", "show_on_website", "deposit_paid",
     ):
         val = getattr(payload, attr)
         if val is not None:
@@ -230,6 +237,30 @@ def update_vehicle(
     db.refresh(vehicle)
     record_audit(db, user, "update_vehicle", vehicle.stock_code)
     return serialize_staff_vehicle(db, vehicle, user)
+
+
+@router.patch("/vehicles/{vehicle_id}/visibility")
+def toggle_vehicle_website_visibility(
+    vehicle_id: int,
+    payload: VisibilityToggleRequest,
+    user: User = Depends(require_staff),
+    db: Session = Depends(get_db),
+):
+    vehicle = db.get(Vehicle, vehicle_id)
+    if not vehicle or vehicle.is_deleted:
+        raise HTTPException(status_code=404, detail="Vehicle not found.")
+    vehicle.show_on_website = bool(payload.show_on_website)
+    vehicle.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(vehicle)
+    record_audit(
+        db,
+        user,
+        "toggle_website_visibility",
+        vehicle.stock_code,
+        details={"show_on_website": vehicle.show_on_website},
+    )
+    return {"id": vehicle.id, "stock_code": vehicle.stock_code, "show_on_website": vehicle.show_on_website}
 
 
 @router.get("/archived")

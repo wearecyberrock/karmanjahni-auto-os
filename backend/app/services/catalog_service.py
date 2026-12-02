@@ -82,6 +82,7 @@ def serialize_public_vehicle(db: Session, vehicle: Vehicle) -> dict:
         "photo_urls": _parse_json_list(vehicle.photo_urls_json),
         "illustration_style": vehicle.illustration_style,
         "is_featured": vehicle.is_featured,
+        "show_on_website": bool(getattr(vehicle, "show_on_website", True)),
         "estimated_retail_jmd": retail_jmd,
         "duty_tier_label": tier_label,
         "availability": availability,
@@ -101,6 +102,7 @@ def serialize_staff_vehicle(db: Session, vehicle: Vehicle, user: User) -> dict:
     base["vin_chassis"] = vehicle.vin_chassis
     base["origin_port"] = vehicle.origin_port
     base["deposit_paid"] = vehicle.deposit_paid
+    base["show_on_website"] = bool(getattr(vehicle, "show_on_website", True))
     base["shipment"] = serialize_shipment_map_item(shipment, include_internal=True) if shipment else None
     base["gps"] = (
         {
@@ -151,7 +153,11 @@ def search_public_catalog(
     min_price_jmd: float | None = None,
     sort: str = "featured",  # featured | price_asc | price_desc | year_desc | mileage_asc
 ) -> list[dict]:
-    query = db.query(Vehicle).filter(Vehicle.is_deleted.is_(False), Vehicle.deposit_paid.is_(True))
+    query = db.query(Vehicle).filter(
+        Vehicle.is_deleted.is_(False),
+        Vehicle.deposit_paid.is_(True),
+        Vehicle.show_on_website.is_(True),
+    )
 
     if category and category != "all":
         query = query.filter(Vehicle.category == category.strip().lower())

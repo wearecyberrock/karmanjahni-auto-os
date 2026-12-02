@@ -1,0 +1,80 @@
+{
+  "name": "karmanjahni-auto-os-desktop",
+  "version": "2.1.0",
+  "description": "Karmanjahni Auto OS — Local Desktop Staff, CEO Vault & Full Hermes AI App synced with 24/7 Cloudflare Public Website",
+  "main": "main.js",
+  "author": "Karmanjahni Company Limited",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "prepare:frontend": "npm --prefix ../frontend install && npm --prefix ../frontend run build",
+    "dist": "npm run prepare:frontend && electron-builder",
+    "dist:win": "npm run prepare:frontend && electron-builder --win",
+    "dist:mac": "npm run prepare:frontend && electron-builder --mac",
+    "dist:linux": "npm run prepare:frontend && electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.karmanjahni.autoos",
+    "productName": "Karmanjahni Auto OS",
+    "directories": {
+      "output": "dist-installers"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "splash.html",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../backend",
+        "to": "backend",
+        "filter": [
+          "**/*",
+          "!.venv/**",
+          "!__pycache__/**",
+          "!**/*.pyc",
+          "!*.db",
+          "!*.db-*",
+          "!.pytest_cache/**",
+          "!uploads/**"
+        ]
+      },
+      {
+        "from": "../frontend/dist",
+        "to": "frontend/dist",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Karmanjahni Auto OS"
+    },
+    "mac": {
+      "category": "public.app-category.business",
+      "target": [
+        "dmg"
+      ]
+    },
+    "linux": {
+      "category": "Office",
+      "target": [
+        "AppImage",
+        "deb"
+      ]
+    }
+  }
+}

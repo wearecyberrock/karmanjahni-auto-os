@@ -9,7 +9,8 @@ import { StaffLoginPage } from './pages/StaffLoginPage';
 import { StaffWorkspacePage } from './pages/StaffWorkspacePage';
 
 export default function App() {
-  const [route, setRoute] = useState<AppRoute>('home');
+  const isElectronDesktop = typeof window !== 'undefined' && Boolean((window as any).karmanjahniDesktop?.isDesktop);
+  const [route, setRoute] = useState<AppRoute>(isElectronDesktop ? 'staff' : 'home');
   const [user, setUser] = useState<AuthUser | null>(null);
   const [featuredVehicles, setFeaturedVehicles] = useState<PublicVehicle[]>([]);
   const [selectedVehicle, setSelectedVehicle] = useState<PublicVehicle | null>(null);

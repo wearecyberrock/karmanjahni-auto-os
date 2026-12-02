@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     hermes_codex_api_key: str = ""
     hermes_claude_api_key: str = ""
     hermes_t3code_endpoint: str = "http://127.0.0.1:3773"
+    cloudflare_sync_url: str = "https://karmanjahni.poweredbyagentsar.workers.dev"
+    cloudflare_sync_token: str = "kj-local-bridge-2026"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
