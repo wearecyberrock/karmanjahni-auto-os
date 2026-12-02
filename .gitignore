@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.db
+*.sqlite
+*.sqlite3
+.pytest_cache/
+.ruff_cache/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Env & local uploads
+.env
+.env.local
+backend/uploads/
+!backend/uploads/.gitkeep
+
+# OS
+.DS_Store
+Thumbs.db

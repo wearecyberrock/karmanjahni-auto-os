@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Karmanjahni Company Limited | Quality Imported Vehicles{% endblock %}</title>
+  <link rel="stylesheet" href="/resources/design/theme.css">
+  {% block extra_css %}{% endblock %}
+</head>
+<body>
+  <header class="kj-navbar">
+    <a href="/" class="kj-brand">
+      <img src="/resources/design/assets/karmanjahni-logo.jpg" alt="Karmanjahni Company Limited Logo">
+      <div>
+        <span class="kj-brand-title">KARMANJAHNI COMPANY LIMITED</span>
+        <span class="kj-brand-sub">Imported Vehicles &amp; Heavy Equipment &bull; Since 2006</span>
+      </div>
+    </a>
+    <nav class="kj-nav-links">
+      <a href="/">Browse Inventory</a>
+      <a href="/upcoming-arrivals">Upcoming Arrivals</a>
+      {% if session.get('user_id') is none %}
+      <a href="/staff/login">Staff Login</a>
+      {% else %}
+      {% if session.get('user_role') != 'sales_staff' %}
+      <a href="/shipments/manage">Staff Portal</a>
+      {% endif %}
+      <form method="post" action="/staff/logout"><button type="submit" class="kj-btn">Sign out</button></form>
+      {% endif %}
+    </nav>
+  </header>
+
+  <main class="kj-container">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="kj-footer">
+    Karmanjahni Company Limited &bull; 1 Perth Avenue, Kingston, Jamaica &bull;
+    <a href="https://www.instagram.com/karmanjahni_ja/?hl=en" target="_blank" rel="noopener">Instagram @karmanjahni_ja</a> &bull;
+    <a href="https://www.findyello.com/jamaica/karmanjahni-co-ltd/profile/" target="_blank" rel="noopener">FindYello</a>
+  </footer>
+
+  {% block extra_js %}{% endblock %}
+</body>
+</html>
